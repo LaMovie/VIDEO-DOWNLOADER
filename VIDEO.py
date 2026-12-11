@@ -1,6 +1,10 @@
 import re
 import urllib.request
 import yt_dlp
+@app.route("/")
+def home():
+    return "OK", 200
+    
 from flask import Flask, request, jsonify, Response, stream_with_context
 
 app = Flask(__name__)
