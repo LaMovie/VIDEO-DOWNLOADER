@@ -45,13 +45,20 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </div>
 
 <script>
-// REEMPLAZA ESTA URL POR LA DE TU SERVIDOR (Render / Cloudflare Tunnel) ANTES DE SUBIR A GITHUB:
+// Backend principal para el resto de enlaces:
 var API_BASE = "https://video-downloader-m7xb.onrender.com/";
+
+// Backend alternativo para YouTube (tu túnel cloudflared o IP local):
+var YT_API_BASE = "http://127.0.0.1:5000/";
 
 var elUrl = document.getElementById("url");
 var elBtn = document.getElementById("btn");
 var elLoad = document.getElementById("loader");
 var elRes = document.getElementById("res");
+
+function esYouTube(link){
+  return /(?:youtube\.com|youtu\.be)/i.test(link);
+}
 
 function procesar(){
   var link = elUrl.value.trim();
@@ -60,11 +67,13 @@ function procesar(){
     return;
   }
 
+  var base = (esYouTube(link) ? YT_API_BASE : API_BASE).replace(/\/+$/, "");
+
   elBtn.disabled = true;
   elLoad.classList.add("on");
   elRes.innerHTML = "";
 
-  fetch(API_BASE.replace(/\/+$/, "") + "/api/resolver", {
+  fetch(base + "/api/resolver", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({url: link})
@@ -79,13 +88,12 @@ function procesar(){
       return;
     }
 
-    var descargaFinal = API_BASE.replace(/\/+$/, "") + "/api/bajar?u=" + encodeURIComponent(d.direct_url) + "&n=" + encodeURIComponent(d.titulo);
+    var descargaFinal = base + "/api/bajar?u=" + encodeURIComponent(d.direct_url) + "&n=" + encodeURIComponent(d.titulo);
 
     elRes.innerHTML =
       '<span class="ok">Listo: ' + d.titulo + '</span>' +
       '<a class="btn-save" id="autoSave" href="' + descargaFinal + '">Descargar MP4</a>';
 
-    // Dispara la descarga automáticamente en el navegador del usuario
     window.location.href = descargaFinal;
   })
   .catch(function(){
