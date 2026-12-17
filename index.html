@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Descargar Video</title>
+<title>Descargar YouTube</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#000;color:#f3f3f3;font-family:system-ui,-apple-system,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
@@ -29,14 +29,14 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </head>
 <body>
 <div class="box">
-  <h1>DESCARGAR VIDEO</h1>
-  <input type="url" id="url" placeholder="Pega aquí el enlace del Reel o video..." autocomplete="off">
-  <button id="btn" onclick="procesar()">Obtener y descargar</button>
+  <h1>DESCARGAR YOUTUBE</h1>
+  <input type="url" id="url" placeholder="Pega aquí el enlace de YouTube..." autocomplete="off">
+  <button id="btn" onclick="procesar()">Descargar</button>
 
   <div id="loader" class="loader">
     <div class="spin"></div>
     <div>
-      <div class="l-txt">Obteniendo enlace directo...</div>
+      <div class="l-txt">Procesando en Render...</div>
       <div class="l-sub">Preparando descarga para tu navegador.</div>
     </div>
   </div>
@@ -45,7 +45,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </div>
 
 <script>
-// REEMPLAZA ESTA URL POR LA DE TU SERVIDOR (Render / Cloudflare Tunnel) ANTES DE SUBIR A GITHUB:
+// REEMPLAZA POR LA URL DE TU SERVIDOR EN RENDER:
 var API_BASE = "https://video-downloader-m7xb.onrender.com/";
 
 var elUrl = document.getElementById("url");
@@ -53,18 +53,24 @@ var elBtn = document.getElementById("btn");
 var elLoad = document.getElementById("loader");
 var elRes = document.getElementById("res");
 
+function esYouTube(link){
+  return /(?:youtube\.com|youtu\.be)/i.test(link);
+}
+
 function procesar(){
   var link = elUrl.value.trim();
-  if(!link){
-    elRes.innerHTML = '<span class="err">Pega un enlace válido primero.</span>';
+  if(!link || !esYouTube(link)){
+    elRes.innerHTML = '<span class="err">Pega un enlace válido de YouTube.</span>';
     return;
   }
+
+  var base = API_BASE.replace(/\/+$/, "");
 
   elBtn.disabled = true;
   elLoad.classList.add("on");
   elRes.innerHTML = "";
 
-  fetch(API_BASE.replace(/\/+$/, "") + "/api/resolver", {
+  fetch(base + "/api/descargar", {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({url: link})
@@ -74,26 +80,33 @@ function procesar(){
     elBtn.disabled = false;
     elLoad.classList.remove("on");
 
-    if(!d.ok || !d.direct_url){
-      elRes.innerHTML = '<span class="err">' + (d.error || "No se pudo extraer el video.") + '</span>';
+    if(!d.ok || !d.file){
+      elRes.innerHTML = '<span class="err">' + (d.error || "No se pudo descargar el video.") + '</span>';
       return;
     }
 
-    var descargaFinal = API_BASE.replace(/\/+$/, "") + "/api/bajar?u=" + encodeURIComponent(d.direct_url) + "&n=" + encodeURIComponent(d.titulo);
+    var descargaFinal = base + "/api/archivo?f=" + encodeURIComponent(d.file) + "&n=" + encodeURIComponent(d.titulo);
 
     elRes.innerHTML =
       '<span class="ok">Listo: ' + d.titulo + '</span>' +
-      '<a class="btn-save" id="autoSave" href="' + descargaFinal + '">Descargar MP4</a>';
+      '<a class="btn-save" href="' + descargaFinal + '">Descargar</a>';
 
-    // Dispara la descarga automáticamente en el navegador del usuario
     window.location.href = descargaFinal;
   })
   .catch(function(){
     elBtn.disabled = false;
     elLoad.classList.remove("on");
-    elRes.innerHTML = '<span class="err">No se pudo conectar con el servidor de extracción.</span>';
+    elRes.innerHTML = '<span class="err">No se pudo conectar con el servidor en Render.</span>';
   });
 }
 </script>
 </body>
 </html>
+
+
+
+
+
+
+
+
