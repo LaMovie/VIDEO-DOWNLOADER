@@ -1,21 +1,14 @@
-import os
 import re
-import uuid
+import urllib.request
 import yt_dlp
-from flask import Flask, request, jsonify, send_file, after_this_request
+from flask import Flask, request, jsonify, Response, stream_with_context
 
 app = Flask(__name__)
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-TEMP_DIR = os.path.join(BASE_DIR, "yt_downloads")
-os.makedirs(TEMP_DIR, exist_ok=True)
-
-
 @app.route("/")
 def home():
     return "OK", 200
-
-
+    
+    
 @app.after_request
 def cors(resp):
     resp.headers["Access-Control-Allow-Origin"] = "*"
@@ -23,95 +16,85 @@ def cors(resp):
     resp.headers["Access-Control-Allow-Methods"] = "POST, GET, OPTIONS"
     return resp
 
-
 def limpiar_nombre(texto):
     texto = re.sub(r'[\\/*?:"<>|\r\n]+', "", texto or "video").strip()
     return (texto[:80] or "video") + ".mp4"
 
-
-def es_youtube(url):
-    return bool(re.search(r"(youtube\.com|youtu\.be)", url, re.I))
-
-
-def buscar_archivo_generado(prefijo):
-    for nombre in os.listdir(TEMP_DIR):
-        if nombre.startswith(prefijo):
-            return os.path.join(TEMP_DIR, nombre)
-    return None
-
-
-@app.route("/api/descargar", methods=["POST", "OPTIONS"])
-def api_descargar():
+@app.route("/api/resolver", methods=["POST", "OPTIONS"])
+def api_resolver():
     if request.method == "OPTIONS":
         return "", 204
 
     data = request.get_json(silent=True) or {}
     url = (data.get("url") or "").strip()
-    if not url or not url.startswith(("http://", "https://")) or not es_youtube(url):
-        return jsonify({"ok": False, "error": "Pega un enlace válido de YouTube."}), 400
-
-    job_id = uuid.uuid4().hex[:10]
-    out_tpl = os.path.join(TEMP_DIR, f"{job_id}_%(title).80s.%(ext)s")
+    if not url or not url.startswith(("http://", "https://")):
+        return jsonify({"ok": False, "error": "Enlace no válido."}), 400
 
     ydl_opts = {
-        "outtmpl": out_tpl,
+        # Prioriza MP4 con audio+video en un solo archivo directo
+        "format": "best[ext=mp4][acodec!=none][vcodec!=none]/hd/sd/best",
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
-        "nocolor": True,
+       # "cookiefile": "cookies.txt",
     }
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(url, download=True)
+            info = ydl.extract_info(url, download=False)
             if "entries" in info and info["entries"]:
                 info = info["entries"][0]
-            titulo_limpio = limpiar_nombre(info.get("title") or info.get("id"))
 
-        ruta_real = buscar_archivo_generado(job_id)
-        if not ruta_real or not os.path.exists(ruta_real):
-            return jsonify({"ok": False, "error": "No se encontró el archivo descargado."}), 500
+            direct_url = info.get("url")
+            if not direct_url and info.get("requested_formats"):
+                direct_url = info["requested_formats"][0].get("url")
 
-        token_nombre = os.path.basename(ruta_real)
-        return jsonify({
-            "ok": True,
-            "file": token_nombre,
-            "titulo": titulo_limpio
-        })
+            if not direct_url:
+                return jsonify({"ok": False, "error": "No se obtuvo enlace directo del video."}), 422
+
+            titulo = limpiar_nombre(info.get("title") or info.get("id"))
+            return jsonify({
+                "ok": True,
+                "titulo": titulo,
+                "direct_url": direct_url,
+                "thumb": info.get("thumbnail") or ""
+            })
     except Exception as e:
-        ruta_parcial = buscar_archivo_generado(job_id)
-        if ruta_parcial and os.path.exists(ruta_parcial):
-            os.remove(ruta_parcial)
         return jsonify({"ok": False, "error": str(e)}), 500
 
+@app.route("/api/bajar", methods=["GET"])
+def api_bajar():
+    # Proxy de descarga directa para forzar Content-Disposition: attachment en cualquier navegador
+    src = request.args.get("u", "").strip()
+    nombre = limpiar_nombre(request.args.get("n", "video.mp4"))
+    if not src.startswith(("http://", "https://")):
+        return "URL inválida", 400
 
-@app.route("/api/archivo", methods=["GET"])
-def api_archivo():
-    archivo = os.path.basename(request.args.get("f", "").strip())
-    nombre_descarga = limpiar_nombre(request.args.get("n", "video.mp4"))
-    ruta = os.path.join(TEMP_DIR, archivo)
-
-    if not archivo or not os.path.exists(ruta):
-        return "Archivo no encontrado o expirado", 404
-
-    @after_this_request
-    def limpiar(response):
-        try:
-            if os.path.exists(ruta):
-                os.remove(ruta)
-        except Exception:
-            pass
-        return response
-
-    return send_file(
-        ruta,
-        as_attachment=True,
-        download_name=nombre_descarga,
-        mimetype="application/octet-stream"
+    req = urllib.request.Request(
+        src,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
+        },
     )
+    upstream = urllib.request.urlopen(req, timeout=30)
 
+    def generar():
+        while True:
+            chunk = upstream.read(65536)
+            if not chunk:
+                break
+            yield chunk
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="{nombre}"',
+        "Content-Type": upstream.headers.get("Content-Type", "video/mp4"),
+    }
+    cl = upstream.headers.get("Content-Length")
+    if cl:
+        headers["Content-Length"] = cl
+
+    return Response(stream_with_context(generar()), headers=headers)
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=5000, threaded=True)
     
